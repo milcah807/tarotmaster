@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>타로 3카드 · 수동 선택 버전</title>
+<style>
+  :root{
+    --bg:#140a2a; --slot:#d8ccff; --panel:#1b1036; --ink:#f4f4f7;
+    --deep:#3a1a6d; --frame:#000; --warn:#ffb86b; --err:#ff6961;
+
+    --gap:14px;          /* 카드 3열 사이 간격 */
+    --slot-pad:12px;     /* .slot 내부 패딩 */
+    --slot-bdr:2px;      /* .slot 테두리 */
+
+    --picker-bdr:2px;    /* 수동입력 박스 테두리 */
+    --ctl-h:40px;        /* 툴바 컨트롤 높이 */
+
+    --ui:1;              /* 툴바 자동 스케일 */
+    --rail-colw:1fr;     /* 레일 동기화용(JS 주입) */
+    --rail-gap:var(--gap);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,Segoe UI,Roboto,Noto Sans KR,sans-serif;overflow-x:hidden}
+  .wrap{max-width:980px;margin:0 auto;padding:20px}
+
+  /* 툴바 */
+  .bar{
+    width:100%;
+    display:flex; flex-wrap:nowrap; align-items:center; gap:calc(10px * var(--ui));
+    margin:8px 0 14px; padding:0; white-space:nowrap; overflow:hidden;
+  }
+  .bar > *{flex:0 0 auto; min-width:0}
+  .bar button,.bar select,.bar label{
+    background:var(--panel); color:var(--ink);
+    border:1px solid #2a2a35; border-radius:calc(10px * var(--ui));
+    height:calc(var(--ctl-h) * var(--ui));
+    padding:0 calc(12px * var(--ui));
+    display:inline-flex; align-items:center; justify-content:center;
+    font-size:calc(14px * var(--ui)); line-height:1.1;
+    max-width:100%; overflow:hidden; text-overflow:ellipsis;
+  }
+  .bar label{gap:calc(10px * var(--ui))}
+  .bar label input[type="checkbox"]{margin:0; transform:scale(calc(.95 * var(--ui))); transform-origin:center}
+  .bar select{appearance:none; -webkit-appearance:none; min-width:0}
+  .visually-hidden{position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none}
+
+  /* 카드 3열 */
+  .grid{width:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:var(--gap)}
+  @media (max-width:820px){.grid{grid-template-columns:1fr}}
+
+  .slot{background:var(--slot);border:2px solid #000;border-radius:16px;padding:var(--slot-pad);display:flex;flex-direction:column;gap:10px}
+  .tag{color:var(--deep);font-weight:800;text-align:center;font-size:1.35rem;letter-spacing:.2px}
+  .name{text-align:center;font-weight:900;color:#000;font-size:1.6rem;line-height:1.2}
+  .meta{text-align:center;color:var(--deep)}
+  .frame{width:100%;padding-top:160%;border:2px solid var(--frame);border-radius:12px;background:#fff;overflow:hidden;position:relative}
+  .card{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transition:transform .2s;background:#fff}
+
+  /* 힌트 */
+  .hints{
+    background:var(--panel);border:2px solid #000;border-radius:12px;
+    padding:6px 8px;display:flex;flex-direction:column;gap:6px;min-height:64px;
+    position:relative;
+    overflow:hidden; /* ▼ 혹시라도 계산 오차가 있어도 시각적으로 넘치지 않게 */
+  }
+  .chips{display:flex;flex-wrap:nowrap;gap:8px;justify-content:center;align-items:center;margin:0;overflow-x:auto}
+  .chip{background:#281b5a;border:1px solid #3a2f62;border-radius:999px;color:#fff;padding:6px 10px;font-size:.82rem;line-height:1.2;cursor:pointer;user-select:none;white-space:nowrap}
+  .chip.active{outline:2px solid #bda7ff}
+
+  /* 힌트 입력칸: 칩 아래 고정 */
+  .hintbox{
+    position:absolute; left:8px; right:8px;
+    top:var(--hint-top, 40px);
+    display:none; margin:0; padding:0;
+  }
+  .hintbox.open{display:block}
+  .hintbox .ttl{font-size:.78rem;color:#cfc8ff;margin-bottom:6px}
+  .hintbox textarea{
+    width:100%;
+    min-height:180px;
+    background:#0f0a1d;color:#fff;border:1px solid #000;border-radius:10px;padding:8px;resize:vertical
+  }
+
+  /* 수동 입력: 3박스 */
+  .picker{width:100%; padding:0; margin:0 0 12px; background:transparent; border:none; display:none}
+  .picker.on{display:grid; grid-template-columns:repeat(3,var(--rail-colw)); column-gap:var(--rail-gap); align-items:start}
+  .picker-grid{grid-column:1 / -1; display:grid; grid-template-columns:repeat(3,var(--rail-colw)); column-gap:var(--rail-gap)}
+  .pickbox{background:#211647; border:var(--picker-bdr) solid #3a2a6e; border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:8px}
+  .pb-head{text-align:center; font-weight:700; color:#cfc8ff}
+  .pick{display:flex; gap:8px; align-items:stretch; background:#1b1036; border:1px solid #2a2a35; border-radius:10px; padding:8px}
+  .pick > label{display:none}
+  .pick input[type="text"]{flex:1 1 auto; min-width:0; background:#0f0a1d; color:#fff; border:1px solid #3a2a6e; border-radius:8px; padding:8px 10px; font-size:.9rem; height:36px}
+  .pick .dir{display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin-left:0}
+  .pick .dir label{display:flex; gap:4px; align-items:center; font-size:.88rem}
+
+  .apply-row{grid-column:3 / 4; display:flex; gap:8px; justify-content:flex-end; margin-top:10px; padding-right: calc(var(--slot-bdr) + var(--slot-pad))}
+  .apply-row button{background:#2a1f59;color:#fff}
+  #applyBtn{ min-width:130px; padding-inline:16px; }
+
+  .err{color:var(--err);font-size:.82rem;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h2>💫 밀가 타로마스터의 3카드 트레이닝 </h2>
+
+  <!-- 툴바 -->
+  <div class="bar" id="toolbar">
+    <button id="drawBtn">3카드 뽑기</button>
+    <label><input type="checkbox" id="rev" checked> 역방향 포함</label>
+
+    <select id="spread" title="스프레드">
+      <option value="pcf">과거–현재–미래</option>
+      <option value="ocr">원인–과정–결과</option>
+      <option value="sao">상황–결말–조언</option>
+      <option value="none">표기 없음</option>
+    </select>
+
+    <select id="deckMode" title="덱 선택">
+      <option value="all" selected>덱: 78장 전체</option>
+      <option value="major">덱: 메이저 22장</option>
+      <option value="minor">덱: 마이너 56장</option>
+    </select>
+
+    <button id="copyBtn">결과 복사</button>
+
+    <button id="pickBtn">📁 이미지 폴더 선택</button>
+    <input id="imgInput" class="visually-hidden" type="file" webkitdirectory directory multiple accept=".jpg,.jpeg,.png,.webp,.JPG,.JPEG,.PNG,.WEBP,image/*">
+
+    <button id="hintPickBtn">📝 힌트 폴더 선택</button>
+    <input id="hintInput" class="visually-hidden" type="file" webkitdirectory directory multiple accept=".txt,.md,.json">
+
+    <button id="resetBtn">초기화</button>
+
+    <select id="modeSel" title="모드">
+      <option value="random" selected>모드: 랜덤</option>
+      <option value="manual">모드: 수동</option>
+    </select>
+  </div>
+
+  <!-- 수동 입력 -->
+  <div id="picker" class="picker">
+    <datalist id="cardList"></datalist>
+
+    <div class="picker-grid">
+      <div class="pickbox">
+        <div class="pb-head" id="ph0">과거</div>
+        <div class="pick">
+          <label class="plabel" data-slot="0">과거</label>
+          <input type="text" id="p0" list="cardList" placeholder="번호 또는 이름 입력" />
+          <div class="dir">
+            <label><input type="radio" name="d0" value="U" checked> 정</label>
+            <label><input type="radio" name="d0" value="R"> 역</label>
+          </div>
+        </div>
+        <span id="e0" class="err"></span>
+      </div>
+
+      <div class="pickbox">
+        <div class="pb-head" id="ph1">현재</div>
+        <div class="pick">
+          <label class="plabel" data-slot="1">현재</label>
+          <input type="text" id="p1" list="cardList" placeholder="번호 또는 이름 입력" />
+          <div class="dir">
+            <label><input type="radio" name="d1" value="U" checked> 정</label>
+            <label><input type="radio" name="d1" value="R"> 역</label>
+          </div>
+        </div>
+        <span id="e1" class="err"></span>
+      </div>
+
+      <div class="pickbox">
+        <div class="pb-head" id="ph2">미래</div>
+        <div class="pick">
+          <label class="plabel" data-slot="2">미래</label>
+          <input type="text" id="p2" list="cardList" placeholder="번호 또는 이름 입력" />
+          <div class="dir">
+            <label><input type="radio" name="d2" value="U" checked> 정</label>
+            <label><input type="radio" name="d2" value="R"> 역</label>
+          </div>
+        </div>
+        <span id="e2" class="err"></span>
+      </div>
+    </div>
+
+    <div class="apply-row">
+      <button id="clearPickBtn">입력 지우기</button>
+      <button id="applyBtn">적용</button>
+    </div>
+  </div>
+
+  <!-- 카드 3슬롯 -->
+  <div class="grid" id="cardsGrid">
+    <div class="slot" data-idx="0" data-card="" data-orient="">
+      <div class="tag" id="t0">과거</div>
+      <div class="frame"><img id="i0" class="card" alt=""></div>
+      <div class="name" id="n0">—</div>
+      <div class="meta" id="m0"></div>
+      <div class="hints">
+        <div class="chips">
+          <span class="chip" data-topic="love">연애</span>
+          <span class="chip" data-topic="biz">사업</span>
+          <span class="chip" data-topic="work">직장</span>
+          <span class="chip" data-topic="money">금전</span>
+          <span class="chip" data-topic="health">건강</span>
+        </div>
+        <div class="hintbox" data-topic="love"><div class="ttl">연애 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="biz"><div class="ttl">사업 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="work"><div class="ttl">직장 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="money"><div class="ttl">금전 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="health"><div class="ttl">건강 키워드</div><textarea></textarea></div>
+      </div>
+    </div>
+
+    <div class="slot" data-idx="1" data-card="" data-orient="">
+      <div class="tag" id="t1">현재</div>
+      <div class="frame"><img id="i1" class="card" alt=""></div>
+      <div class="name" id="n1">—</div>
+      <div class="meta" id="m1"></div>
+      <div class="hints">
+        <div class="chips">
+          <span class="chip" data-topic="love">연애</span>
+          <span class="chip" data-topic="biz">사업</span>
+          <span class="chip" data-topic="work">직장</span>
+          <span class="chip" data-topic="money">금전</span>
+          <span class="chip" data-topic="health">건강</span>
+        </div>
+        <div class="hintbox" data-topic="love"><div class="ttl">연애 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="biz"><div class="ttl">사업 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="work"><div class="ttl">직장 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="money"><div class="ttl">금전 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="health"><div class="ttl">건강 키워드</div><textarea></textarea></div>
+      </div>
+    </div>
+
+    <div class="slot" data-idx="2" data-card="" data-orient="">
+      <div class="tag" id="t2">미래</div>
+      <div class="frame"><img id="i2" class="card" alt=""></div>
+      <div class="name" id="n2">—</div>
+      <div class="meta" id="m2"></div>
+      <div class="hints">
+        <div class="chips">
+          <span class="chip" data-topic="love">연애</span>
+          <span class="chip" data-topic="biz">사업</span>
+          <span class="chip" data-topic="work">직장</span>
+          <span class="chip" data-topic="money">금전</span>
+          <span class="chip" data-topic="health">건강</span>
+        </div>
+        <div class="hintbox" data-topic="love"><div class="ttl">연애 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="biz"><div class="ttl">사업 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="work"><div class="ttl">직장 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="money"><div class="ttl">금전 키워드</div><textarea></textarea></div>
+        <div class="hintbox" data-topic="health"><div class="ttl">건강 키워드</div><textarea></textarea></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===== 카드 이름 (0~77) ===== */
+const NAMES=["0 The Fool","I The Magician","II The High Priestess","III The Empress","IV The Emperor","V The Hierophant","VI The Lovers","VII The Chariot","VIII Strength","IX The Hermit","X Wheel of Fortune","XI Justice","XII The Hanged Man","XIII Death","XIV Temperance","XV The Devil","XVI The Tower","XVII The Star","XVIII The Moon","XIX The Sun","XX Judgement","XXI The World","Ace of Wands","Two of Wands","Three of Wands","Four of Wands","Five of Wands","Six of Wands","Seven of Wands","Eight of Wands","Nine of Wands","Ten of Wands","Page of Wands","Knight of Wands","Queen of Wands","King of Wands","Ace of Cups","Two of Cups","Three of Cups","Four of Cups","Five of Cups","Six of Cups","Seven of Cups","Eight of Cups","Nine of Cups","Ten of Cups","Page of Cups","Knight of Cups","Queen of Cups","King of Cups","Ace of Swords","Two of Swords","Three of Swords","Four of Swords","Five of Swords","Six of Swords","Seven of Swords","Eight of Swords","Nine of Swords","Ten of Swords","Page of Swords","Knight of Swords","Queen of Swords","King of Swords","Ace of Pentacles","Two of Pentacles","Three of Pentacles","Four of Pentacles","Five of Pentacles","Six of Pentacles","Seven of Pentacles","Eight of Pentacles","Nine of Pentacles","Ten of Pentacles","Page of Pentacles","Knight of Pentacles","Queen of Pentacles","King of Pentacles"];
+
+const spreads={pcf:["과거","현재","미래"],ocr:["원인","과정","결과"],sao:["상황","결말","조언"],none:["","",""]};
+const imgMap=new Map(),$=s=>document.querySelector(s);
+
+/* 덱/풀 */
+const deckSel=$("#deckMode");
+function getDeckPool(){ const m=deckSel.value; if(m==="major") return Array.from({length:22},(_,i)=>i); if(m==="minor") return Array.from({length:56},(_,i)=>22+i); return Array.from({length:78},(_,i)=>i); }
+function poolSet(){ return new Set(getDeckPool()); }
+
+/* 이미지 업로드 */
+$("#pickBtn").onclick=()=>$("#imgInput").click();
+$("#imgInput").onchange=e=>{
+  imgMap.clear(); const pSet=poolSet();
+  for(const f of e.target.files){ const m=f.name.trim().match(/^(\d{1,2})/); if(!m) continue; const idx=+m[1]; if(pSet.has(idx)) imgMap.set(idx, URL.createObjectURL(f)); }
+  alert(`이미지 인식: ${imgMap.size}/${pSet.size}`);
+};
+
+/* 힌트 임포트 */
+const TOPICS=new Set(['love','biz','work','money','health']);
+$("#hintPickBtn").onclick=()=>$("#hintInput").click();
+$("#hintInput").onchange=e=>{
+  const files=Array.from(e.target.files||[]); if(!files.length) return;
+  let ok=0,skip=0; const REG=/^(\d{1,2})[-_](U|R)[-_](love|biz|work|money|health)\.(txt|md|json)$/i;
+  const pSet=poolSet(); const HKEY=(i,o,t)=>`TH_${i}_${o}_${t}`;
+  const updateOpen=(i,o,t,text)=>{ document.querySelectorAll('.slot').forEach(slot=>{ if(String(slot.dataset.card)===String(i) && slot.dataset.orient===o){ const box=slot.querySelector(`.hintbox[data-topic="${t}"]`); if(box) box.querySelector('textarea').value=text; } }); };
+  files.forEach(f=>{
+    const m=f.name.trim().match(REG); if(!m){skip++;return;}
+    const idx=+m[1],orient=m[2].toUpperCase(),topic=m[3].toLowerCase(),ext=m[4].toLowerCase();
+    if(!pSet.has(idx)||!TOPICS.has(topic)){skip++;return;}
+    const r=new FileReader();
+    r.onload=()=>{ try{ let text=String(r.result||''); if(ext==='json'){const o=JSON.parse(text); text=String(o.text??'');} localStorage.setItem(HKEY(idx,orient,topic),text); updateOpen(idx,orient,topic,text); ok++; }catch{skip++;} };
+    r.readAsText(f,'utf-8');
+  });
+  setTimeout(()=>alert(`힌트 임포트 완료: ${ok}개 저장, ${skip}개 건너뜀`),300);
+};
+
+/* 유틸 */
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+function draw3(withRev){const pool=getDeckPool();return shuffle(pool).slice(0,3).map(i=>({i,rev:withRev&&Math.random()<.5}))}
+function setLabels(){
+  const labs=spreads[$("#spread").value];
+  labs.forEach((t,k)=>$("#t"+k).textContent=t);
+  ["ph0","ph1","ph2"].forEach((id,idx)=>{ const el=document.getElementById(id); if(el) el.textContent=(labs[idx]||""); });
+}
+function fitFrameToImage(imgEl){
+  if(!imgEl) return; const frame=imgEl.parentElement;
+  const apply=()=>{ if(imgEl.naturalWidth && imgEl.naturalHeight){frame.style.paddingTop=(imgEl.naturalHeight/imgEl.naturalWidth*100)+'%';}}; 
+  if(imgEl.complete) apply(); else imgEl.addEventListener('load',apply,{once:true});
+}
+
+/* 저장 키 */
+const HKEY=(idx,o,t)=>`TH_${idx}_${o}_${t}`;
+
+/* ===== 힌트 토글(교차 오픈) + 위치/높이 자동 보정(수동 모드 튐 방지) ===== */
+function layoutHint(slot){
+  const hints = slot.querySelector('.hints'); if(!hints) return;
+  const chips = hints.querySelector('.chips'); if(!chips) return;
+
+  // 칩 아래 고정 위치
+  const topOffset = chips.offsetHeight + 8;
+  hints.style.setProperty('--hint-top', topOffset + 'px');
+
+  const openBox = hints.querySelector('.hintbox.open');
+
+  // 열려있는 게 없으면 프레임 높이 복구
+  if(!openBox){
+    hints.style.minHeight = '';            // CSS 기본값(64px)로 복구
+    return;
+  }
+
+  const ttl = openBox.querySelector('.ttl');
+  const ta  = openBox.querySelector('textarea');
+  const ttlH = ttl ? ttl.offsetHeight + 6 : 0;
+
+  const rect = hints.getBoundingClientRect();
+
+  // 수동 모드면 여유를 더 크게, 작은 화면이면 조금 더
+  const modeSel = document.getElementById('modeSel');
+  const manualAdd = (modeSel && modeSel.value === 'manual') ? 14 : 0;          // 수동 모드 추가 버퍼
+  const smallScreenAdd = (window.innerHeight < 820) ? 6 : 0;                    // 작은 화면 추가 버퍼
+  const baseBuffer = 28;                                                        // 기본 버퍼
+  const bottomBuffer = baseBuffer + manualAdd + smallScreenAdd;
+
+  const available = Math.max(
+    160,
+    Math.floor(window.innerHeight - (rect.top + topOffset + 12 + bottomBuffer))
+  );
+
+  const taH = Math.max(120, available - ttlH);
+  ta.style.height = taH + 'px';
+
+  // 컨테이너도 충분히 커지도록 최소 높이 보정
+  hints.style.minHeight = (topOffset + ttlH + taH + 14) + 'px';
+}
+function bindHintSaving(slot){
+  if(slot.__hintBound) return; 
+  slot.__hintBound=true;
+
+  // 칩 클릭: 한 번에 하나만 열기(같은 칩 재클릭 → 모두 닫힘 + 프레임 축소)
+  slot.querySelectorAll('.chip').forEach(ch=>{
+    ch.addEventListener('click',()=>{
+      const topic = ch.getAttribute('data-topic');
+      const target = slot.querySelector(`.hintbox[data-topic="${topic}"]`);
+      if(!target) return;
+
+      const wasActive = ch.classList.contains('active');
+
+      // 모두 닫기
+      slot.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
+      slot.querySelectorAll('.hintbox').forEach(b=>b.classList.remove('open'));
+
+      if(!wasActive){
+        ch.classList.add('active');
+        target.classList.add('open');
+      }
+      // 열림/닫힘 모두에서 레이아웃 재계산
+      layoutHint(slot);
+    });
+  });
+
+  // 내용 입력 시 저장
+  slot.querySelectorAll('.hintbox').forEach(box=>{
+    const topic=box.getAttribute('data-topic'); 
+    const ta=box.querySelector('textarea');
+    ta.addEventListener('input',()=>{
+      const cardIdx=slot.dataset.card, orient=slot.dataset.orient; 
+      if(cardIdx===''||orient==='') return; 
+      localStorage.setItem(HKEY(cardIdx,orient,topic), ta.value);
+    });
+  });
+}
+
+/* 렌더 */
+function render(picks){
+  picks.forEach((p,k)=>{ 
+    const slot=document.querySelector(`.slot[data-idx="${k}"]`);
+    const img=slot.querySelector('#i'+k),name=slot.querySelector('#n'+k),meta=slot.querySelector('#m'+k);
+    img.src=imgMap.get(p.i)||""; img.style.transform=p.rev?"rotate(180deg)":"rotate(0deg)";
+    name.textContent=NAMES[p.i]; meta.textContent=p.rev?"역방향":"정방향";
+    fitFrameToImage(img); loadHintsForSlot(k,p.i,p.rev); bindHintSaving(slot); layoutHint(slot);
+  });
+}
+
+/* 힌트 저장/로드 */
+function loadHintsForSlot(slotIdx, cardIdx, reversed){
+  const slot=document.querySelector(`.slot[data-idx="${slotIdx}"]`);
+  const orient=reversed?'R':'U'; slot.dataset.card=cardIdx; slot.dataset.orient=orient;
+  slot.querySelectorAll('.hintbox').forEach(box=>{ 
+    const topic=box.getAttribute('data-topic'); 
+    const ta=box.querySelector('textarea'); 
+    ta.value=localStorage.getItem(HKEY(cardIdx,orient,topic))||''; 
+  });
+}
+
+/* 리셋/복사 */
+function reset(){
+  for(let k=0;k<3;k++){
+    const imgEl=$("#i"+k); imgEl.src=""; imgEl.style.transform="rotate(0deg)";
+    $("#n"+k).textContent="—"; $("#m"+k).textContent="";
+    const slot=document.querySelector(`.slot[data-idx="${k}"]`); slot.dataset.card=""; slot.dataset.orient="";
+    slot.querySelectorAll('.hintbox').forEach(b=>b.classList.remove('open'));
+    slot.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
+    imgEl.parentElement.style.paddingTop="160%";
+    layoutHint(slot); // 프레임 높이 복구
+  }
+}
+function copyResult(){
+  const labs=spreads[$("#spread").value];
+  const text=[0,1,2].map(k=>`${labs[k]} — ${$("#n"+k).textContent} ${$("#m"+k).textContent}`).join("\n");
+  navigator.clipboard.writeText(`🔮 3카드 결과\n${text}`);
+}
+
+/* 수동 선택 */
+const modeSel=$("#modeSel"), picker=$("#picker"), cardList=$("#cardList");
+function rebuildDatalist(){ cardList.innerHTML=""; const pool=getDeckPool(); pool.forEach(i=>{ const opt=document.createElement('option'); const idx=String(i).padStart(2,'0'); opt.value=`${idx} - ${NAMES[i]}`; cardList.appendChild(opt); }); }
+rebuildDatalist(); deckSel.addEventListener('change', rebuildDatalist);
+
+function parseInputToIndex(raw){
+  if(!raw) return null; const s=raw.trim(); const m=s.match(/^(\d{1,2})/); const set=new Set(getDeckPool());
+  if(m){ const idx=+m[1]; return set.has(idx)?idx:null; }
+  const q=s.toLowerCase(); for(const i of getDeckPool()){ if(NAMES[i].toLowerCase().includes(q)) return i; }
+  return null;
+}
+function manualApply(){
+  const inputs=[$("#p0"),$("#p1"),$("#p2")]; const errs=[$("#e0"),$("#e1"),$("#e2")];
+  const dirs=[document.querySelector('input[name="d0"]:checked').value,document.querySelector('input[name="d1"]:checked').value,document.querySelector('input[name="d2"]:checked').value];
+  errs.forEach(e=>e.textContent=""); const picks=[];
+  for(let k=0;k<3;k++){ const idx=parseInputToIndex(inputs[k].value); if(idx===null){ errs[k].textContent="덱 범위 밖이거나 찾을 수 없음"; return; } picks.push({i:idx, rev:dirs[k]==="R"}); }
+  render(picks);
+}
+modeSel.addEventListener('change',()=>{ picker.classList.toggle('on', modeSel.value==="manual"); reflowAll(); });
+
+/* 버튼 */
+$("#drawBtn").onclick=()=>{ if(modeSel.value==="manual") manualApply(); else render(draw3($("#rev").checked)); };
+$("#applyBtn").onclick=manualApply;
+$("#clearPickBtn").onclick=()=>{ $("#p0").value=""; $("#p1").value=""; $("#p2").value=""; ["e0","e1","e2"].forEach(id=>$("#"+id).textContent=""); };
+
+/* 스프레드 변경 반영 */
+$("#spread").onchange=setLabels;
+setLabels();
+
+/* 툴바 자동 축소 & 레일 동기화 */
+function fitToolbarOneLine(){
+  const root=document.documentElement;
+  const bar=document.getElementById('toolbar');
+  if(!bar) return;
+  root.style.setProperty('--ui','1');
+  const min=0.60;
+  const ratio=bar.scrollWidth/bar.clientWidth;
+  if(ratio>1){ root.style.setProperty('--ui', Math.max(min,(1/ratio)*0.985).toString()); }
+  let guard=0;
+  while(bar.scrollWidth>bar.clientWidth && guard<80){
+    const cur=parseFloat(getComputedStyle(root).getPropertyValue('--ui'))||1;
+    const next=Math.max(min, +(cur-0.01).toFixed(2));
+    if(next===cur) break; root.style.setProperty('--ui', String(next)); guard++;
+  }
+}
+function syncRails(){
+  const grid=document.getElementById('cardsGrid');
+  if(!grid) return;
+  const slots=grid.querySelectorAll('.slot');
+  if(slots.length<3) return;
+  const r0=slots[0].getBoundingClientRect();
+  const r1=slots[1].getBoundingClientRect();
+  const colW=Math.round(r0.width);
+  const gap=Math.max(0, Math.round(r1.left - r0.right));
+  const root=document.documentElement;
+  root.style.setProperty('--rail-colw', colW+'px');
+  root.style.setProperty('--rail-gap', gap+'px');
+}
+function reflowAll(){
+  fitToolbarOneLine(); syncRails();
+  document.querySelectorAll('.slot').forEach(layoutHint);
+}
+window.addEventListener('load', ()=>{ requestAnimationFrame(reflowAll); setTimeout(reflowAll, 50); setTimeout(reflowAll, 200); });
+window.addEventListener('resize', reflowAll);
+['spread','deckMode'].forEach(id=>{ const el=document.getElementById(id); if(el) el.addEventListener('change', reflowAll); });
+</script>
+</body>
+</html>
